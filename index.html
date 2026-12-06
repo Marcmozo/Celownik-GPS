@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pozycja GPS i triangulacja</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#f3f1ea;--surface:#fff;--ink:#1d2320;--mute:#5d6862;--line:#d6d3c6;--accent:#0d6b57;--warn:#a65b00;--dot:#9aa39e;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141816;--surface:#1c221f;--ink:#e8ece9;--mute:#9aa6a0;--line:#2f3833;--accent:#4fd1ae;--warn:#e0a24a;--dot:#58635d;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#141816;--surface:#1c221f;--ink:#e8ece9;--mute:#9aa6a0;--line:#2f3833;--accent:#4fd1ae;--warn:#e0a24a;--dot:#58635d;color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;line-height:1.45}
+main{max-width:32rem;margin:0 auto;padding:1.25rem 1rem 2rem}
+h1{font-size:1.1rem;font-weight:600;margin:0 0 1rem;color:var(--mute)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:1rem;margin-bottom:.9rem}
+.loc{text-align:center}
+.loc small{display:block;color:var(--mute);font-size:.85rem}
+#loc{font-family:"Courier New",ui-monospace,monospace;font-size:clamp(1.7rem,8.5vw,2.6rem);font-weight:700;letter-spacing:.03em;color:var(--accent);margin:.3rem 0;word-break:break-all}
+#cell{color:var(--mute);font-size:.82rem}
+.banner{border-radius:14px;padding:.9rem 1rem;margin-bottom:.9rem;border:1px solid var(--line);background:var(--surface)}
+.banner b{display:block;font-size:1.15rem}
+.banner.ok{border-color:var(--accent);background:var(--accent);color:var(--bg)}
+.banner.err b{color:var(--warn)}
+.banner span{font-size:.92rem}
+.bar{height:6px;border-radius:3px;background:var(--line);margin-top:.6rem;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s}
+.banner.ok .bar{background:rgba(255,255,255,.35)}.banner.ok .bar i{background:var(--bg)}
+dl{margin:0;padding:0}
+.row{display:flex;justify-content:space-between;gap:1rem;padding:.55rem 0;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}
+dt{color:var(--mute)}dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
+canvas{width:100%;height:230px;display:block}
+.btns{display:flex;gap:.6rem;flex-wrap:wrap}
+button{flex:1;min-width:8rem;font:inherit;font-weight:600;padding:.8rem 1rem;border-radius:10px;border:1px solid var(--accent);background:var(--accent);color:var(--bg);cursor:pointer}
+button.alt{background:transparent;color:var(--accent)}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+p.note{font-size:.82rem;color:var(--mute);margin:1rem 0 0}
+a{color:var(--accent)}
+button:disabled{opacity:.45;cursor:default}
+.inp{width:5.5rem;font:inherit;padding:.3rem .5rem;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);text-align:right}
+.aov{position:fixed;inset:0;z-index:50;background:#000;color:#fff}
+.aov[hidden]{display:none}
+.aov video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none}
+.aov svg{position:absolute;inset:0;width:100%;height:100%;filter:drop-shadow(0 0 2px #000)}
+.hud{position:absolute;top:calc(env(safe-area-inset-top,0px) + .8rem);left:0;right:0;text-align:center;text-shadow:0 0 4px #000;font-size:.9rem;padding:0 1rem}
+.hud b{display:block;font-size:2.4rem;font-variant-numeric:tabular-nums}
+.pgb{position:absolute;left:1rem;right:1rem;bottom:calc(env(safe-area-inset-bottom,0px) + 5rem);height:5px;background:rgba(255,255,255,.3);border-radius:3px;overflow:hidden}
+.pgb i{display:block;height:100%;width:0;background:#fff}
+.aimbar{position:absolute;left:0;right:0;bottom:0;padding:1rem 1rem calc(env(safe-area-inset-bottom,0px) + 1rem);display:flex;gap:.6rem}
+.aimbar .alt{color:#fff;border-color:#fff;background:rgba(0,0,0,.45)}
+#map{position:relative;z-index:0}
+</style>
+</head>
+<body>
+<main>
+<h1>Pozycja GPS i triangulacja celu</h1>
+<section class="card loc" aria-live="polite">
+  <small>Locator Maidenhead (10 znaków)</small>
+  <div id="loc">––––––––––</div>
+  <div id="cell">&nbsp;</div>
+</section>
+<div class="banner" id="banner" aria-live="polite">
+  <b id="bt">Gotowy</b><span id="bd">Naciśnij Start i zezwól na dostęp do lokalizacji.</span>
+  <div class="bar"><i id="bp"></i></div>
+</div>
+<section class="card"><dl>
+  <div class="row"><dt>Szerokość</dt><dd id="lat">–</dd></div>
+  <div class="row"><dt>Długość</dt><dd id="lon">–</dd></div>
+  <div class="row"><dt>Próbki (użyte / wszystkie)</dt><dd id="n">0 / 0</dd></div>
+  <div class="row"><dt>Rozrzut próbek (σ na oś)</dt><dd id="sd">–</dd></div>
+  <div class="row"><dt>Promień ufności 95%</dt><dd id="r95">–</dd></div>
+</dl></section>
+<section class="card">
+  <canvas id="cv" aria-label="Rozkład próbek wokół wyznaczonej pozycji"></canvas>
+  <div style="font-size:.8rem;color:var(--mute)">Szare punkty: odrzucone odczyty. Zielone: użyte próbki. Krzyż: najbardziej prawdopodobna pozycja. Okrąg: 95% ufności.</div>
+</section>
+<section class="card"><dl>
+  <div class="row"><dt>Czas GPS (GMT/UTC)</dt><dd id="tu">–</dd></div>
+  <div class="row"><dt>Czas GPS (lokalny)</dt><dd id="tl">–</dd></div>
+  <div class="row"><dt>Różnica względem zegara telefonu</dt><dd id="to">–</dd></div>
+</dl></section>
+<div class="btns">
+  <button id="go">Start</button>
+  <button id="reset" class="alt">Zacznij od nowa</button>
+  <button id="copy" class="alt">Kopiuj locator</button>
+</div>
+<section class="card" style="margin-top:.9rem">
+  <button id="aim" disabled style="width:100%">Tryb celownika</button>
+  <dl style="margin-top:.6rem"><div class="row"><dt><label for="decl">Deklinacja magnetyczna (°, wschodnia +)</label></dt><dd><input id="decl" class="inp" type="number" step="0.1" value="0"></dd></div></dl>
+  <p class="note" id="aimnote" style="margin:.5rem 0 0">Przycisk włączy się, gdy lokalizacja będzie pewna. Kompas telefonu wskazuje północ magnetyczną, więc wpisz deklinację dla swojego miejsca (w Polsce to kilka stopni na wschód; sprawdź ją w kalkulatorze NOAA).</p>
+</section>
+<section class="card" id="mapcard" style="margin-top:.9rem">
+  <div id="map" style="height:380px;border-radius:10px;overflow:hidden"></div>
+  <div class="btns" style="margin:.6rem 0"><button class="alt" id="lundo">Usuń ostatnią linię</button><button class="alt" id="lclr">Wyczyść linie</button></div>
+  <div id="minfo" style="font-size:.9rem;color:var(--mute)">Brak pomiaru kierunku.</div>
+  <div id="tri" style="font-size:.95rem;margin-top:.6rem"></div>
+  <dl style="margin-top:.5rem"><div class="row"><dt><label for="dist">Odległość do celu (km), przy jednej linii</label></dt><dd><input id="dist" class="inp" type="number" step="0.1" min="0" placeholder="np. 3,5"></dd></div></dl>
+  <div id="tgt" style="font-size:.9rem;margin-top:.4rem"></div>
+</section>
+<div id="aimov" class="aov" hidden>
+  <video id="vid" playsinline muted autoplay></video>
+  <svg aria-hidden="true">
+    <g stroke="#fff" fill="none">
+      <line x1="0" y1="50%" x2="38%" y2="50%" stroke-width="4"/><line x1="62%" y1="50%" x2="100%" y2="50%" stroke-width="4"/>
+      <line x1="50%" y1="0" x2="50%" y2="38%" stroke-width="4"/><line x1="50%" y1="62%" x2="50%" y2="100%" stroke-width="4"/>
+      <line x1="38%" y1="50%" x2="47%" y2="50%" stroke-width="1"/><line x1="53%" y1="50%" x2="62%" y2="50%" stroke-width="1"/>
+      <line x1="50%" y1="38%" x2="50%" y2="47%" stroke-width="1"/><line x1="50%" y1="53%" x2="50%" y2="62%" stroke-width="1"/>
+      <circle cx="50%" cy="50%" r="2" fill="#fff"/>
+    </g>
+  </svg>
+  <div class="hud"><b id="hud">–</b><span id="hud2"></span><br><span id="hud3"></span></div>
+  <div class="pgb"><i id="pg"></i></div>
+  <div class="aimbar"><button id="loc5">Lokalizuj</button><button id="aclose" class="alt">Zamknij</button></div>
+</div>
+<p class="note">Pozycja to szczyt rozkładu próbek (przesunięcie średniej, ważone dokładnością odczytu), a nie zwykła średnia, więc pojedyncze skoki sygnału jej nie psują. Lokalizacja jest „pewna”, gdy promień ufności 95% spadnie do 1 m, zebrano co najmniej 100 próbek przez 2 minuty, a wynik przestał się przesuwać. Błędy GPS zmieniają się powoli, dlatego liczę ostrożnie: jedna niezależna próbka na ok. 6 odczytów. Nie ruszaj się podczas pomiaru.</p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var M=111320, TARGET=1.0, MINN=100, MINT=120, TAU=6, MAXS=3000;
+  var watchId=null, S=[], total=0, o=null, gOff=null, certain=false;
+
+  function med(a){ var b=a.slice().sort(function(x,y){return x-y}), m=b.length>>1; return b.length%2?b[m]:(b[m-1]+b[m])/2; }
+
+  function modeOf(P){
+    var cx=med(P.map(function(p){return p.x})), cy=med(P.map(function(p){return p.y})), h=Math.max(3,med(P.map(function(p){return p.acc})));
+    for(var it=0;it<40;it++){
+      var sw=0,sx=0,sy=0;
+      for(var i=0;i<P.length;i++){
+        var dx=P[i].x-cx, dy=P[i].y-cy, w=Math.exp(-(dx*dx+dy*dy)/(2*h*h))/(P[i].acc*P[i].acc);
+        sw+=w; sx+=w*P[i].x; sy+=w*P[i].y;
+      }
+      if(sw<=0) break;
+      var nx=sx/sw, ny=sy/sw, mv=Math.hypot(nx-cx,ny-cy); cx=nx; cy=ny;
+      if(mv<0.005) break;
+    }
+    return {x:cx,y:cy};
+  }
+
+  function stats(){
+    if(S.length<3) return null;
+    var m=modeOf(S);
+    var d=S.map(function(p){return Math.hypot(p.x-m.x,p.y-m.y)});
+    var s0=Math.max(1,med(d)/1.177), lim=3.5*s0, inl=[], i, ss=0;
+    for(i=0;i<S.length;i++) if(d[i]<=lim){ inl.push(S[i]); ss+=d[i]*d[i]; }
+    var n=inl.length, sig=Math.sqrt(ss/(2*Math.max(1,n)));
+    var neff=Math.max(1,n/TAU), r95=2.45*sig/Math.sqrt(neff);
+    var cut=Math.floor(S.length*0.8), drift=cut>=5?(function(){var m2=modeOf(S.slice(0,cut));return Math.hypot(m2.x-m.x,m2.y-m.y)})():99;
+    var el=(S[S.length-1].t-S[0].t)/1000;
+    var k=Math.min(30,S.length), dt=(S[S.length-1].t-S[S.length-k].t)/1000, rate=dt>0?(k-1)/dt:1;
+    var frac=n/S.length, nNeed=Math.max(MINN,TAU*Math.pow(2.45*sig/TARGET,2));
+    var eta=Math.max((nNeed-n)/(frac*rate),MINT-el,0);
+    var ok=n>=MINN&&el>=MINT&&r95<=TARGET&&drift<=0.7;
+    if(!ok&&eta<1) eta=15;
+    return {m:m,sig:sig,r95:r95,n:n,lim:lim,drift:drift,el:el,eta:eta,nNeed:nNeed,ok:ok};
+  }
+
+  function locator(lat,lon){
+    var A="ABCDEFGHIJKLMNOPQRSTUVWX", a="abcdefghijklmnopqrstuvwx";
+    var x=lon+180, y=lat+90;
+    if(x>=360)x=359.9999999; if(y>=180)y=179.9999999;
+    var f1=Math.floor(x/20), f2=Math.floor(y/10); x-=f1*20; y-=f2*10;
+    var s1=Math.floor(x/2), s2=Math.floor(y); x=(x-s1*2)*12; y=(y-s2)*24;
+    var u1=Math.floor(x), u2=Math.floor(y); x=(x-u1)*10; y=(y-u2)*10;
+    var e1=Math.floor(x), e2=Math.floor(y); x=(x-e1)*24; y=(y-e2)*24;
+    var v1=Math.floor(x), v2=Math.floor(y);
+    return A[f1]+A[f2]+s1+s2+a[u1]+a[u2]+e1+e2+a[v1]+a[v2];
+  }
+
+  function fmtT(sec){
+    if(sec>3600) return "ponad godzinę";
+    if(sec<60) return "ok. "+Math.max(10,Math.round(sec/10)*10)+" s";
+    return "ok. "+Math.round(sec/60)+" min";
+  }
+  function banner(cls,t,d,p){ $("banner").className="banner "+cls; $("bt").textContent=t; $("bd").textContent=d; $("bp").style.width=Math.round(p*100)+"%"; }
+
+  function render(){
+    $("n").textContent="0 / "+total;
+    var r=stats();
+    if(!r){ draw(null); return; }
+    var lat=o.lat+r.m.y/M, lon=o.lon+r.m.x/(M*o.cos);
+    $("lat").textContent=lat.toFixed(7)+"° "+(lat>=0?"N":"S");
+    $("lon").textContent=lon.toFixed(7)+"° "+(lon>=0?"E":"W");
+    $("n").textContent=r.n+" / "+S.length;
+    $("sd").textContent="±"+r.sig.toFixed(1)+" m";
+    $("r95").textContent="±"+r.r95.toFixed(2)+" m";
+    $("loc").textContent=locator(lat,lon); autoDecl(lat,lon);
+    var cl=0.000173611*M, co=0.000694444*M*Math.cos(lat*Math.PI/180);
+    $("cell").textContent="komórka locatora ≈ "+Math.round(cl)+" × "+Math.round(co)+" m";
+    certain=r.ok;
+    if(r.ok) banner("ok","Lokalizacja pewna","Najbardziej prawdopodobna pozycja, 95% pewności w promieniu ±"+r.r95.toFixed(2)+" m.",1);
+    else{
+      var p=Math.min(0.99,r.n/r.nNeed,r.el/MINT);
+      banner("","Zbieram próbki… "+Math.round(p*100)+"%","Do pewnej lokalizacji brakuje "+fmtT(r.eta)+" (szacunek). Promień ufności teraz: ±"+r.r95.toFixed(2)+" m, cel: ±"+TARGET.toFixed(1)+" m.",p);
+    }
+    draw(r);
+  }
+
+  function draw(r){
+    var cv=$("cv"), dpr=window.devicePixelRatio||1, w=cv.clientWidth, h=cv.clientHeight;
+    cv.width=w*dpr; cv.height=h*dpr;
+    var g=cv.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,w,h);
+    var cs=getComputedStyle(document.documentElement), acc=cs.getPropertyValue("--accent").trim(), dot=cs.getPropertyValue("--dot").trim(), ln=cs.getPropertyValue("--line").trim(), ink=cs.getPropertyValue("--ink").trim();
+    if(!r){ g.fillStyle=cs.getPropertyValue("--mute").trim(); g.font="14px sans-serif"; g.textAlign="center"; g.fillText("Wykres pojawi się po kilku próbkach",w/2,h/2); return; }
+    var R=Math.max(4,r.lim*1.15), sc=Math.min(w,h)/2/R, cx=w/2, cy=h/2, i;
+    g.strokeStyle=ln; g.lineWidth=1; g.beginPath(); g.moveTo(0,cy); g.lineTo(w,cy); g.moveTo(cx,0); g.lineTo(cx,h); g.stroke();
+    var ring=Math.max(1,Math.round(R/3)); g.fillStyle=cs.getPropertyValue("--mute").trim(); g.font="11px sans-serif"; g.textAlign="left";
+    g.beginPath(); g.arc(cx,cy,ring*sc,0,7); g.stroke(); g.fillText(ring+" m",cx+ring*sc+3,cy-3);
+    for(i=0;i<S.length;i++){
+      var dx=S[i].x-r.m.x, dy=S[i].y-r.m.y, inn=Math.hypot(dx,dy)<=r.lim;
+      g.fillStyle=inn?acc:dot; g.globalAlpha=inn?0.55:0.8;
+      g.beginPath(); g.arc(cx+dx*sc,cy-dy*sc,inn?2.5:2,0,7); g.fill();
+    }
+    g.globalAlpha=1; g.strokeStyle=acc; g.lineWidth=1.5; g.setLineDash([5,4]);
+    g.beginPath(); g.arc(cx,cy,2.45*r.sig*sc,0,7); g.stroke(); g.setLineDash([]);
+    g.strokeStyle=ink; g.lineWidth=2; g.beginPath(); g.moveTo(cx-8,cy); g.lineTo(cx+8,cy); g.moveTo(cx,cy-8); g.lineTo(cx,cy+8); g.stroke();
+  }
+
+  function pad(n,l){ n=String(n); while(n.length<(l||2)) n="0"+n; return n; }
+  function tick(){
+    if(gOff==null) return;
+    var t=Date.now()+gOff, d=new Date(t);
+    $("tu").textContent=d.getUTCFullYear()+"-"+pad(d.getUTCMonth()+1)+"-"+pad(d.getUTCDate())+" "+pad(d.getUTCHours())+":"+pad(d.getUTCMinutes())+":"+pad(d.getUTCSeconds())+" GMT";
+    try{ $("tl").textContent=new Intl.DateTimeFormat("pl-PL",{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false,timeZoneName:"short"}).format(d); }
+    catch(e){ $("tl").textContent=d.toString(); }
+    $("to").textContent=(gOff>=0?"+":"")+(gOff/1000).toFixed(2)+" s";
+  }
+  setInterval(tick,250);
+
+  function onPos(p){
+    var c=p.coords, ac=c.accuracy||9999;
+    gOff=p.timestamp-Date.now();
+    total++;
+    if(c.speed!=null&&c.speed>1.5){ banner("err","Poruszasz się","Pomiar wymaga bezruchu. Zatrzymaj się, a próbki będą zbierane dalej.",0); return; }
+    if(ac>100){ banner("err","Słaby sygnał","Dokładność odczytu ±"+Math.round(ac)+" m. Wyjdź na otwartą przestrzeń.",0); render(); return; }
+    if(!o) o={lat:c.latitude,lon:c.longitude,cos:Math.cos(c.latitude*Math.PI/180)};
+    S.push({t:p.timestamp,x:(c.longitude-o.lon)*M*o.cos,y:(c.latitude-o.lat)*M,acc:Math.max(ac,3)});
+    if(S.length>MAXS) S.shift();
+    render(); tick();
+  }
+  function onErr(e){
+    var m={1:"Brak zgody na lokalizację. Zezwól na nią w ustawieniach przeglądarki.",2:"Nie można ustalić pozycji. Wyjdź na otwartą przestrzeń.",3:"Przekroczono czas oczekiwania na GPS."}[e.code]||"Błąd lokalizacji.";
+    banner("err","Błąd",m,0);
+  }
+
+  $("go").addEventListener("click",function(){
+    if(watchId!=null){ navigator.geolocation.clearWatch(watchId); watchId=null; $("go").textContent="Start"; return; }
+    if(!navigator.geolocation){ banner("err","Błąd","Ta przeglądarka nie obsługuje geolokalizacji.",0); return; }
+    banner("","Czekam na sygnał GPS…","To może potrwać do kilkunastu sekund.",0);
+    watchId=navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:0,timeout:30000});
+    $("go").textContent="Stop";
+  });
+  $("reset").addEventListener("click",function(){
+    S=[]; total=0; o=null; certain=false;
+    ["lat","lon","sd","r95"].forEach(function(k){$(k).textContent="–"});
+    $("n").textContent="0 / 0"; $("loc").textContent="––––––––––"; $("cell").innerHTML="&nbsp;";
+    banner("",watchId!=null?"Zbieram od nowa…":"Gotowy",watchId!=null?"Poprzednie próbki usunięte.":"Naciśnij Start.",0); draw(null);
+  });
+  $("copy").addEventListener("click",function(){
+    var t=$("loc").textContent;
+    if(t.charAt(0)==="–") return;
+    try{ navigator.clipboard.writeText(t).then(function(){$("copy").textContent="Skopiowano"; setTimeout(function(){$("copy").textContent="Kopiuj locator"},1500)},function(){}); }catch(e){}
+  });
+  window.addEventListener("resize",function(){ render(); drawMap(); });
+  draw(null);
+
+  /* ---- deklinacja: model WMM2025 (NOAA/BGS), stopnie 1-12 ---- */
+  var WC=[-29351.8,0,12,0,-1410.8,4545.4,9.7,-21.5,
+-2556.6,0,-11.6,0,2951.1,-3133.6,-5.2,-27.7,1649.3,-815.1,-8,-12.1,
+1361,0,-1.3,0,-2404.1,-56.6,-4.2,4,1243.8,237.5,0.4,-0.3,453.6,-549.5,-15.6,-4.1,
+895,0,-1.6,0,799.5,278.6,-2.4,-1.1,55.7,-133.9,-6,4.1,-281.1,212,5.6,1.6,12.1,-375.6,-7,-4.4,
+-233.2,0,0.6,0,368.9,45.4,1.4,-0.5,187.2,220.2,0,2.2,-138.7,-122.9,0.6,0.4,-142,43,2.2,1.7,20.9,106.1,0.9,1.9,
+64.4,0,-0.2,0,63.8,-18.4,-0.4,0.3,76.9,16.8,0.9,-1.6,-115.7,48.8,1.2,-0.4,-40.9,-59.8,-0.9,0.9,14.9,10.9,0.3,0.7,-60.7,72.7,0.9,0.9,
+79.5,0,0,0,-77,-48.9,-0.1,0.6,-8.8,-14.4,-0.1,0.5,59.3,-1,0.5,-0.8,15.8,23.4,-0.1,0,2.5,-7.4,-0.8,-1,-11.1,-25.1,-0.8,0.6,14.2,-2.3,0.8,-0.2,
+23.2,0,-0.1,0,10.8,7.1,0.2,-0.2,-17.5,-12.6,0,0.5,2,11.4,0.5,-0.4,-21.7,-9.7,-0.1,0.4,16.9,12.7,0.3,-0.5,15,0.7,0.2,-0.6,-16.8,-5.2,0,0.3,0.9,3.9,0.2,0.2,
+4.6,0,0,0,7.8,-24.8,-0.1,-0.3,3,12.2,0.1,0.3,-0.2,8.3,0.3,-0.3,-2.5,-3.3,-0.3,0.3,-13.1,-5.2,0,0.2,2.4,7.2,0.3,-0.1,8.6,-0.6,-0.1,-0.2,-8.7,0.8,0.1,0.4,-12.9,10,-0.1,0.1,
+-1.3,0,0.1,0,-6.4,3.3,0,0,0.2,0,0.1,0,2,2.4,0.1,-0.2,-1,5.3,0,0.1,-0.6,-9.1,-0.3,-0.1,-0.9,0.4,0,0.1,1.5,-4.2,-0.1,0,0.9,-3.8,-0.1,-0.1,-2.7,0.9,0,0.2,-3.9,-9.1,0,0,
+2.9,0,0,0,-1.5,0,0,0,-2.5,2.9,0,0.1,2.4,-0.6,0,0,-0.6,0.2,0,0.1,-0.1,0.5,-0.1,0,-0.6,-0.3,0,0,-0.1,-1.2,0,0.1,1.1,-1.7,-0.1,0,-1,-2.9,-0.1,0,-0.2,-1.8,-0.1,0,2.6,-2.3,-0.1,0,
+-2,0,0,0,-0.2,-1.3,0,0,0.3,0.7,0,0,1.2,1,0,-0.1,-1.3,-1.4,0,0.1,0.6,0,0,0,0.6,0.6,0.1,0,0.5,-0.1,0,0,-0.1,0.8,0,0,-0.4,0.1,0,0,-0.2,-1,-0.1,0,-1.3,0.1,0,0,-0.7,0.2,-0.1,-0.1];
+  function wmmDecl(lat,lon,year){
+    var D2R=Math.PI/180, a=6378.137, f=1/298.257223563, e2=f*(2-f), re=6371.2, p=lat*D2R, l=lon*D2R;
+    var sp=Math.sin(p), cp=Math.cos(p), rc=a/Math.sqrt(1-e2*sp*sp);
+    var pp=rc*cp, zz=rc*(1-e2)*sp, r=Math.hypot(pp,zz), pg=Math.asin(zz/r);
+    var x=Math.sin(pg), s=Math.max(Math.cos(pg),1e-9), dt=year-2025, N=12, n, m, idx=0, X=0, Y=0, Z=0;
+    var Pn=[], dPn=[], Sn=[];
+    for(n=0;n<=N;n++){ Pn[n]=[]; dPn[n]=[]; Sn[n]=[]; }
+    Pn[0][0]=1; dPn[0][0]=0; Sn[0][0]=1;
+    for(n=1;n<=N;n++){
+      var ar=Math.pow(re/r,n+2);
+      for(m=0;m<=n;m++){
+        if(n===m){ Pn[n][m]=s*Pn[n-1][m-1]; dPn[n][m]=s*dPn[n-1][m-1]+x*Pn[n-1][m-1]; }
+        else if(n===1){ Pn[1][0]=x; dPn[1][0]=-s; }
+        else{
+          var K=((n-1)*(n-1)-m*m)/((2*n-1)*(2*n-3)), p2=m<=n-2?Pn[n-2][m]:0, d2=m<=n-2?dPn[n-2][m]:0;
+          Pn[n][m]=x*Pn[n-1][m]-K*p2; dPn[n][m]=x*dPn[n-1][m]-s*Pn[n-1][m]-K*d2;
+        }
+        Sn[n][m]=m===0?Sn[n-1][0]*(2*n-1)/n:Sn[n][m-1]*Math.sqrt((m===1?2:1)*(n-m+1)/(n+m));
+        var g=WC[idx]+dt*WC[idx+2], h=WC[idx+1]+dt*WC[idx+3]; idx+=4;
+        var cm=Math.cos(m*l), sm=Math.sin(m*l), pn=Pn[n][m]*Sn[n][m], dpn=dPn[n][m]*Sn[n][m];
+        X+=ar*(g*cm+h*sm)*dpn; Y+=ar*m*(g*sm-h*cm)*pn/s; Z-=ar*(n+1)*(g*cm+h*sm)*pn;
+      }
+    }
+    var psi=pg-p, Xg=X*Math.cos(psi)-Z*Math.sin(psi);
+    return Math.atan2(Y,Xg)/D2R;
+  }
+  var declManual=false;
+  function autoDecl(lat,lon){
+    if(declManual||document.activeElement===$("decl")) return;
+    var d=new Date(), y=d.getUTCFullYear(), yr=y+(d-Date.UTC(y,0,1))/(Date.UTC(y+1,0,1)-Date.UTC(y,0,1));
+    var v=wmmDecl(lat,lon,yr);
+    if(!isFinite(v)) return;
+    $("decl").value=v.toFixed(1); updHud();
+  }
+  $("decl").addEventListener("input",function(){ declManual=$("decl").value!==""; });
+  $("aimnote").textContent="Celownik działa od razu, ale im dokładniejsza lokalizacja, tym trafniejsza linia, więc najlepiej poczekać na „pęwną”. Deklinację magnetyczną wpisuję sam: liczę ją z modelu WMM2025 dla twojej pozycji, bo kompas telefonu wskazuje północ magnetyczną. Możesz ją nadpisać ręcznie, a po wyczyszczeniu pola wróci wartość automatyczna.";
+
+  /* ---- tryb celownika ---- */
+  var hdg=null, sens=false, stream=null, lines=[], sampling=false, RK=[0.5,1,2,5,10,20,50], rki=3;
+  var R2D=180/Math.PI, D2R=Math.PI/180;
+  try{ var d0=localStorage.getItem("decl"); if(d0!=null) $("decl").value=d0; }catch(e){}
+  function decl(){ var v=parseFloat($("decl").value); return isFinite(v)?v:0; }
+  $("decl").addEventListener("change",function(){ try{ localStorage.setItem("decl",$("decl").value); }catch(e){} updHud(); });
+  $("aim").disabled=false;
+
+  function onOri(e){
+    var h=null;
+    if(e.webkitCompassHeading!=null) h=e.webkitCompassHeading;
+    else if(e.alpha!=null&&(e.absolute||e.type==="deviceorientationabsolute")){
+      var a=e.alpha*D2R, b=(e.beta||0)*D2R, g=(e.gamma||0)*D2R;
+      var vx=-Math.cos(a)*Math.sin(g)-Math.sin(a)*Math.sin(b)*Math.cos(g);
+      var vy=-Math.sin(a)*Math.sin(g)+Math.cos(a)*Math.sin(b)*Math.cos(g);
+      h=(Math.atan2(vx,vy)*R2D+360)%360;
+    }
+    if(h!=null){ hdg=h; updHud(); }
+  }
+  function updHud(){
+    if($("aimov").hidden) return;
+    if(hdg==null){ $("hud").textContent="–"; $("hud2").textContent="Czekam na odczyt kompasu…"; return; }
+    var d=decl(); $("hud").textContent=Math.round((hdg+d+360)%360)+"°";
+    $("hud2").textContent="magnetyczny "+Math.round(hdg)+"°, deklinacja "+(d>=0?"+":"")+d.toFixed(1)+"°";
+  }
+  function closeAim(){
+    sampling=false;
+    if(stream){ stream.getTracks().forEach(function(t){t.stop()}); stream=null; }
+    $("vid").srcObject=null; $("vid").style.display="none"; $("aimov").hidden=true; $("loc5").disabled=false; $("pg").style.width="0";
+  }
+  $("aim").addEventListener("click",function(){
+    var rq=(typeof DeviceOrientationEvent!=="undefined"&&typeof DeviceOrientationEvent.requestPermission==="function")?DeviceOrientationEvent.requestPermission():Promise.resolve("granted");
+    rq.then(function(st){
+      if(st!=="granted"){ $("aimnote").textContent="Brak zgody na czujniki ruchu."; return; }
+      if(!sens){ window.addEventListener("deviceorientationabsolute",onOri,true); window.addEventListener("deviceorientation",onOri,true); sens=true; }
+      if(watchId==null) $("go").click(); hdg=null; $("hud3").textContent=""; $("aimov").hidden=false; updHud(); setTimeout(function(){ if(hdg==null&&!$("aimov").hidden) $("hud2").textContent="Brak odczytu kompasu: sprawdź zgodę na czujniki ruchu albo czy telefon ma magnetometr."; },2500);
+      if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia){
+        navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false}).then(function(s){ stream=s; $("vid").srcObject=s; $("vid").style.display="block"; },function(e){ $("hud3").textContent="Kamera niedostępna ("+((e&&e.name)||"błąd")+"). Zezwól na kamerę dla tej strony w ustawieniach przeglądarki (wymagane https)."; });
+      }
+    },function(){ $("aimnote").textContent="Nie udało się włączyć czujników."; });
+  });
+  $("aclose").addEventListener("click",closeAim);
+
+  function cmean(a){
+    var s=0,c=0; a.forEach(function(h){ s+=Math.sin(h*D2R); c+=Math.cos(h*D2R); });
+    var Rl=Math.min(1,Math.hypot(s,c)/a.length);
+    return {m:(Math.atan2(s,c)*R2D+360)%360, sd:Math.sqrt(-2*Math.log(Math.max(Rl,1e-9)))*R2D};
+  }
+  function ang(a,b){ return Math.abs(((a-b+540)%360)-180); }
+  $("loc5").addEventListener("click",function(){
+    if(sampling) return;
+    if(hdg==null){ $("hud3").textContent="Brak odczytu kompasu. Poruszaj telefonem ósemką i spróbuj ponownie."; return; }
+    var r=stats(); if(!r){ $("hud3").textContent="Czekam na pierwsze odczyty GPS. Spróbuj za chwilę."; return; }
+    var lat=o.lat+r.m.y/M, lon=o.lon+r.m.x/(M*o.cos), smp=[], t0=Date.now();
+    sampling=true; $("loc5").disabled=true;
+    var iv=setInterval(function(){
+      var el=Date.now()-t0;
+      if(hdg!=null) smp.push(hdg);
+      $("hud3").textContent="Trzymaj nieruchomo… "+Math.max(0,(5000-el)/1000).toFixed(1)+" s";
+      $("pg").style.width=Math.min(100,el/50)+"%";
+      if(el>=5000){ clearInterval(iv); finish(smp,lat,lon); }
+    },50);
+  });
+  function finish(smp,lat,lon){
+    sampling=false; $("loc5").disabled=false; $("pg").style.width="0";
+    if(smp.length<20){ $("hud3").textContent="Za mało odczytów kompasu. Spróbuj ponownie."; return; }
+    var c=cmean(smp), lim=Math.max(3,2.5*c.sd), k=smp.filter(function(h){ return ang(h,c.m)<=lim; });
+    if(k.length>=10) c=cmean(k);
+    var tr=(c.m+decl()+360)%360, half=Math.sqrt(Math.pow(1.96*c.sd,2)+25);
+    var pr=stats(); lines.push({lat:lat,lon:lon,h:tr,sd:c.sd,half:half,n:k.length,ok:pr?pr.ok:false,err:pr?pr.r95:null});
+    if(lines.length>6) lines.shift();
+    closeAim(); renderMap();
+    $("mapcard").scrollIntoView({behavior:"smooth"});
+  }
+
+  function dest(lat,lon,brg,km){
+    var d=km*1000/6371000, t=brg*D2R, p1=lat*D2R, l1=lon*D2R;
+    var p2=Math.asin(Math.sin(p1)*Math.cos(d)+Math.cos(p1)*Math.sin(d)*Math.cos(t));
+    var l2=l1+Math.atan2(Math.sin(t)*Math.sin(d)*Math.cos(p1),Math.cos(d)-Math.sin(p1)*Math.sin(p2));
+    return [l2*R2D,p2*R2D];
+  }
+  function fmtD(m){ return m>=1000?(m/1000).toFixed(2)+" km":Math.round(m)+" m"; }
+  function ll(p){ return [p[1],p[0]]; }
+  function inter(a,ha,b,hb){
+    var px=(b.lon-a.lon)*M*Math.cos(a.lat*D2R), py=(b.lat-a.lat)*M;
+    var dax=Math.sin(ha*D2R), day=Math.cos(ha*D2R), dbx=Math.sin(hb*D2R), dby=Math.cos(hb*D2R);
+    var den=dax*dby-day*dbx;
+    if(Math.abs(den)<1e-4) return null;
+    var tA=(px*dby-py*dbx)/den, tB=(px*day-py*dax)/den;
+    if(tA<=0||tB<=0) return null;
+    var p=dest(a.lat,a.lon,ha,tA/1000);
+    return {tA:tA,tB:tB,lat:p[1],lon:p[0]};
+  }
+  var map=null, lg=null, tm=null;
+  function initMap(){
+    if(map) return;
+    if(typeof L==="undefined"){ $("map").textContent="Nie udało się załadować biblioteki map (potrzebny internet)."; return; }
+    var sat=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Obrazy © Esri, Maxar, Earthstar Geographics"});
+    var osm=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© autorzy OpenStreetMap"});
+    var lab=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",{maxZoom:19});
+    map=L.map("map",{layers:[sat,lab]}).setView([52,19],6);
+    L.control.layers({"Satelita (Esri)":sat,"OpenStreetMap":osm},{"Nazwy miejsc":lab}).addTo(map);
+    lg=L.layerGroup().addTo(map);
+  }
+  function drawMap(){ if(map) map.invalidateSize(); }
+  function renderMap(){
+    initMap(); if(!map) return;
+    lg.clearLayers(); tm=null;
+    var n=lines.length, Z=n?lines[n-1]:null, pts=[];
+    $("tri").innerHTML=""; $("tgt").textContent="";
+    if(!Z){ $("minfo").textContent="Brak pomiaru kierunku."; return; }
+    $("minfo").textContent="Ostatni pomiar: "+Z.h.toFixed(1)+"° (północ geograficzna), rozrzut kompasu ±"+Z.sd.toFixed(1)+"°, stożek niepewności ±"+Z.half.toFixed(1)+"°, próbek: "+Z.n+". Pozycja: "+(Z.ok?"pewna":"jeszcze przybliżona"+(Z.err!=null?" (±"+Z.err.toFixed(1)+" m, 95%)":""))+". Linii: "+n+".";
+    var A=n>1?lines[n-2]:null, T=A?inter(A,A.h,Z,Z.h):null;
+    lines.forEach(function(l,k){
+      var col=k===n-1?"#ff5a47":(k===n-2?"#ffcc00":"#9aa39e");
+      var len=T&&k===n-2?T.tA/1000*1.3:(T&&k===n-1?T.tB/1000*1.3:8); len=Math.max(len,0.2);
+      var e0=dest(l.lat,l.lon,l.h,len), e1=dest(l.lat,l.lon,l.h-l.half,len), e2=dest(l.lat,l.lon,l.h+l.half,len), o=[l.lat,l.lon];
+      L.polygon([o,ll(e1),ll(e2)],{stroke:false,fillColor:col,fillOpacity:0.18}).addTo(lg);
+      L.polyline([o,ll(e0)],{color:col,weight:3}).addTo(lg);
+      L.circleMarker(o,{radius:6,color:"#fff",weight:2,fillColor:col,fillOpacity:1}).bindTooltip("Pomiar "+(k+1)+": "+l.h.toFixed(1)+"°").addTo(lg);
+      pts.push(o);
+    });
+    if(A){
+      var dh=Math.abs(((Z.h-A.h+540)%360)-180), gam=dh>90?180-dh:dh;
+      var base=Math.hypot((Z.lon-A.lon)*M*Math.cos(A.lat*D2R),(Z.lat-A.lat)*M), html;
+      if(T){
+        L.circleMarker([T.lat,T.lon],{radius:8,color:"#fff",weight:3,fillColor:"#00e0a0",fillOpacity:1}).bindTooltip("Przecięcie").addTo(lg);
+        pts.push([T.lat,T.lon]);
+        var cr=[[-1,-1],[1,-1],[1,1],[-1,1]].map(function(q){ return inter(A,A.h+q[0]*A.half,Z,Z.h+q[1]*Z.half); });
+        var rad=null;
+        if(cr.every(function(c){return c})){
+          L.polygon(cr.map(function(c){return [c.lat,c.lon]}),{color:"#00e0a0",weight:2,dashArray:"5 4",fillOpacity:0.1}).addTo(lg);
+          cr.forEach(function(c){ pts.push([c.lat,c.lon]); });
+          rad=Math.max.apply(null,cr.map(function(c){ return Math.hypot((c.lon-T.lon)*M*Math.cos(T.lat*D2R),(c.lat-T.lat)*M); }));
+        }
+        var la=T.lat.toFixed(6), lo=T.lon.toFixed(6);
+        html="<b>Przecięcie:</b> "+la+"° N, "+lo+"° E<br>Odległość od punktu 1: "+fmtD(T.tA)+"<br>Odległość od punktu 2: "+fmtD(T.tB)+"<br>Kąt między liniami: "+gam.toFixed(0)+"°, baza: "+fmtD(base)+(rad!=null?"<br>Niepewność (zasięg obszaru): ok. ±"+fmtD(rad):"<br>Przy tak dużej niepewności kierunków obszar jest nieograniczony.")+"<br><a target=\"_blank\" rel=\"noopener\" href=\"https://www.google.com/maps/@"+la+","+lo+",17z/data=!3m1!1e3\">Pokaż w Mapach Google (satelita)</a>";
+        if(gam<20) html+="<br><span style=\"color:var(--warn)\">Kąt mniejszy niż 20°, wynik mało wiarygodny. Zrób pomiar z miejsca, które da kąt bliższy 90°.</span>";
+      }else html="Dwie ostatnie linie nie przecinają się przed tobą (prawie równoległe albo rozbieżne). Zrób drugi pomiar z innego miejsca.";
+      $("tri").innerHTML=html;
+    }else pts.push(ll(dest(Z.lat,Z.lon,Z.h,3)));
+    if(pts.length>1) map.fitBounds(L.latLngBounds(pts).pad(0.3),{maxZoom:17}); else map.setView(pts[0],15);
+    updTgt();
+  }
+  function updTgt(){
+    var Z=lines.length?lines[lines.length-1]:null, km=parseFloat($("dist").value);
+    if(tm&&lg){ lg.removeLayer(tm); tm=null; }
+    if(!Z||!(km>0)||!lg){ $("tgt").textContent=""; return; }
+    var p=dest(Z.lat,Z.lon,Z.h,km);
+    tm=L.circleMarker([p[1],p[0]],{radius:7,color:"#fff",weight:2,fillColor:"#ff9f1c",fillOpacity:1}).addTo(lg);
+    $("tgt").textContent="Cel w odległości "+km+" km: "+p[1].toFixed(5)+"° N, "+p[0].toFixed(5)+"° E";
+  }
+  $("dist").addEventListener("input",updTgt);
+  $("lundo").addEventListener("click",function(){ lines.pop(); renderMap(); });
+  $("lclr").addEventListener("click",function(){ lines=[]; renderMap(); });
+  initMap(); renderMap();
+})();
+</script>
+</body>
+</html>
