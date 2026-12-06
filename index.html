@@ -57,25 +57,12 @@ button:disabled{opacity:.45;cursor:default}
 <body>
 <main>
 <h1>Pozycja GPS i triangulacja celu</h1>
-<section class="card loc" aria-live="polite">
-  <small>Locator Maidenhead (10 znaków)</small>
+<section class="card loc" aria-live="polite" id="coords">
+  <small id="ctitle" style="font-weight:600;color:var(--warn)">Pozycja: czekam na pomiar</small>
+  <small style="margin-top:.6rem">Locator Maidenhead (10 znaków)</small>
   <div id="loc">––––––––––</div>
   <div id="cell">&nbsp;</div>
-</section>
-<div class="banner" id="banner" aria-live="polite">
-  <b id="bt">Gotowy</b><span id="bd">Naciśnij Start i zezwól na dostęp do lokalizacji.</span>
-  <div class="bar"><i id="bp"></i></div>
-</div>
-<section class="card"><dl>
-  <div class="row"><dt>Szerokość</dt><dd id="lat">–</dd></div>
-  <div class="row"><dt>Długość</dt><dd id="lon">–</dd></div>
-  <div class="row"><dt>Próbki (użyte / wszystkie)</dt><dd id="n">0 / 0</dd></div>
-  <div class="row"><dt>Rozrzut próbek (σ na oś)</dt><dd id="sd">–</dd></div>
-  <div class="row"><dt>Promień ufności 95%</dt><dd id="r95">–</dd></div>
-</dl></section>
-<section class="card" id="coords">
-  <div id="ctitle" style="font-weight:600;margin-bottom:.3rem;color:var(--warn)">Współrzędne: czekam na pozycję</div>
-  <dl>
+  <dl style="margin-top:.7rem;text-align:left">
     <div class="row"><dt>Geograficzne (WGS84)</dt><dd id="cdd">–</dd></div>
     <div class="row"><dt>Stopnie, minuty, sekundy</dt><dd id="cdms">–</dd></div>
     <div class="row"><dt>MGRS (wojskowe)</dt><dd id="cmgrs" style="font-family:'Courier New',ui-monospace,monospace;font-weight:700">–</dd></div>
@@ -83,9 +70,18 @@ button:disabled{opacity:.45;cursor:default}
     <div class="row"><dt>Wysokość n.p.m. (teren)</dt><dd id="calt">–</dd></div>
     <div class="row"><dt>Wysokość GPS (uśredniona)</dt><dd id="cgps">–</dd></div>
   </dl>
-  <div class="btns" style="margin-top:.6rem"><button class="alt" id="cpm">Kopiuj MGRS</button><button class="alt" id="cpg">Kopiuj współrzędne</button></div>
-  <p class="note" id="caltnote" style="margin:.5rem 0 0"></p>
+  <div class="btns" style="margin-top:.6rem"><button class="alt" id="copy">Kopiuj locator</button><button class="alt" id="cpm">Kopiuj MGRS</button><button class="alt" id="cpg">Kopiuj współrzędne</button></div>
+  <p class="note" id="caltnote" style="margin:.5rem 0 0;text-align:left"></p>
 </section>
+<div class="banner" id="banner" aria-live="polite">
+  <b id="bt">Gotowy</b><span id="bd">Naciśnij Start i zezwól na dostęp do lokalizacji.</span>
+  <div class="bar"><i id="bp"></i></div>
+</div>
+<section class="card"><dl>
+  <div class="row"><dt>Próbki (użyte / wszystkie)</dt><dd id="n">0 / 0</dd></div>
+  <div class="row"><dt>Rozrzut próbek (σ na oś)</dt><dd id="sd">–</dd></div>
+  <div class="row"><dt>Promień ufności 95%</dt><dd id="r95">–</dd></div>
+</dl></section>
 <section class="card">
   <canvas id="cv" aria-label="Rozkład próbek wokół wyznaczonej pozycji"></canvas>
   <div style="font-size:.8rem;color:var(--mute)">Szare punkty: odrzucone odczyty. Zielone: użyte próbki. Krzyż: najbardziej prawdopodobna pozycja. Okrąg: 95% ufności.</div>
@@ -98,7 +94,6 @@ button:disabled{opacity:.45;cursor:default}
 <div class="btns">
   <button id="go">Start</button>
   <button id="reset" class="alt">Zacznij od nowa</button>
-  <button id="copy" class="alt">Kopiuj locator</button>
 </div>
 <section class="card" style="margin-top:.9rem">
   <button id="aim" disabled style="width:100%">Tryb celownika</button>
@@ -135,7 +130,7 @@ button:disabled{opacity:.45;cursor:default}
 (function(){
   var $=function(id){return document.getElementById(id)};
   var M=111320, TARGET=1.0, MINN=100, MINT=120, TAU=6, MAXS=3000;
-  var watchId=null, S=[], total=0, o=null, gOff=null, certain=false;
+  var watchId=null, S=[], total=0, o=null, gOff=null, certain=false, frozen=null, okRun=0;
 
   function med(a){ var b=a.slice().sort(function(x,y){return x-y}), m=b.length>>1; return b.length%2?b[m]:(b[m-1]+b[m])/2; }
 
@@ -191,13 +186,18 @@ button:disabled{opacity:.45;cursor:default}
   }
   function banner(cls,t,d,p){ $("banner").className="banner "+cls; $("bt").textContent=t; $("bd").textContent=d; $("bp").style.width=Math.round(p*100)+"%"; }
 
+  function freeze(lat,lon,r){
+    frozen={lat:lat,lon:lon};
+    navigator.geolocation.clearWatch(watchId); watchId=null; $("go").textContent="Start";
+    $("ctitle").textContent="Pozycja pewna, zamrożona · "+r.n+" próbek, ±"+r.r95.toFixed(2)+" m (95%)";
+    banner("ok","Pozycja zamrożona","Pomiar zakończony. 95% pewności w promieniu ±"+r.r95.toFixed(2)+" m. Naciśnij Start, aby zmierzyć ponownie.",1);
+    fetchDem(lat,lon,true);
+  }
   function render(){
     $("n").textContent="0 / "+total;
     var r=stats();
     if(!r){ draw(null); return; }
     var lat=o.lat+r.m.y/M, lon=o.lon+r.m.x/(M*o.cos);
-    $("lat").textContent=lat.toFixed(7)+"° "+(lat>=0?"N":"S");
-    $("lon").textContent=lon.toFixed(7)+"° "+(lon>=0?"E":"W");
     $("n").textContent=r.n+" / "+S.length;
     $("sd").textContent="±"+r.sig.toFixed(1)+" m";
     $("r95").textContent="±"+r.r95.toFixed(2)+" m";
@@ -205,9 +205,13 @@ button:disabled{opacity:.45;cursor:default}
     var cl=0.000173611*M, co=0.000694444*M*Math.cos(lat*Math.PI/180);
     $("cell").textContent="komórka locatora ≈ "+Math.round(cl)+" × "+Math.round(co)+" m";
     certain=r.ok;
-    if(r.ok) banner("ok","Lokalizacja pewna","Najbardziej prawdopodobna pozycja, 95% pewności w promieniu ±"+r.r95.toFixed(2)+" m.",1);
+    $("ctitle").textContent=(r.ok?"Pozycja pewna"+(frozen?", zamrożona":""):"Pozycja jeszcze przybliżona")+" · "+r.n+" próbek, ±"+r.r95.toFixed(2)+" m (95%)";
+    if(r.ok){
+      banner("ok",frozen?"Pozycja zamrożona":"Lokalizacja pewna",frozen?"Pomiar zakończony. 95% pewności w promieniu ±"+r.r95.toFixed(2)+" m. Naciśnij Start, aby zmierzyć ponownie.":"Najbardziej prawdopodobna pozycja, 95% pewności w promieniu ±"+r.r95.toFixed(2)+" m.",1);
+      if(!frozen){ okRun++; if(okRun>=5&&watchId!=null){ freeze(lat,lon,r); draw(r); return; } }
+    }
     else{
-      var p=Math.min(0.99,r.n/r.nNeed,r.el/MINT);
+      okRun=0; var p=Math.min(0.99,r.n/r.nNeed,r.el/MINT);
       banner("","Zbieram próbki… "+Math.round(p*100)+"%","Do pewnej lokalizacji brakuje "+fmtT(r.eta)+" (szacunek). Promień ufności teraz: ±"+r.r95.toFixed(2)+" m, cel: ±"+TARGET.toFixed(1)+" m.",p);
     }
     draw(r);
@@ -245,6 +249,7 @@ button:disabled{opacity:.45;cursor:default}
   setInterval(tick,250);
 
   function onPos(p){
+    if(frozen) return;
     var c=p.coords, ac=c.accuracy||9999;
     gOff=p.timestamp-Date.now();
     total++;
@@ -263,16 +268,19 @@ button:disabled{opacity:.45;cursor:default}
   $("go").addEventListener("click",function(){
     if(watchId!=null){ navigator.geolocation.clearWatch(watchId); watchId=null; $("go").textContent="Start"; return; }
     if(!navigator.geolocation){ banner("err","Błąd","Ta przeglądarka nie obsługuje geolokalizacji.",0); return; }
+    if(frozen) resetAll();
     banner("","Czekam na sygnał GPS…","To może potrwać do kilkunastu sekund.",0);
     watchId=navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:0,timeout:30000});
     $("go").textContent="Stop";
   });
-  $("reset").addEventListener("click",function(){
-    S=[]; total=0; o=null; certain=false;
-    ["lat","lon","sd","r95"].forEach(function(k){$(k).textContent="–"});
+  function resetAll(){
+    S=[]; total=0; o=null; certain=false; frozen=null; okRun=0; demVal=null; demLast=null; demAt=0;
+    ["sd","r95","cdd","cdms","cmgrs","cutm","calt","cgps"].forEach(function(k){ $(k).textContent="–"; });
+    $("caltnote").textContent=""; $("ctitle").textContent="Pozycja: czekam na pomiar"; $("ctitle").style.color="var(--warn)";
     $("n").textContent="0 / 0"; $("loc").textContent="––––––––––"; $("cell").innerHTML="&nbsp;";
     banner("",watchId!=null?"Zbieram od nowa…":"Gotowy",watchId!=null?"Poprzednie próbki usunięte.":"Naciśnij Start.",0); draw(null);
-  });
+  }
+  $("reset").addEventListener("click",resetAll);
   $("copy").addEventListener("click",function(){
     var t=$("loc").textContent;
     if(t.charAt(0)==="–") return;
@@ -367,9 +375,9 @@ button:disabled{opacity:.45;cursor:default}
     return d+"°"+pad(m)+"′"+sc.toFixed(1)+"″"+h;
   }
   var demVal=null, demSrc="", demLast=null, demAt=0, demBusy=false;
-  function fetchDem(lat,lon){
+  function fetchDem(lat,lon,force){
     var now=Date.now();
-    if(demBusy||now-demAt<20000) return;
+    if(demBusy||(!force&&now-demAt<20000)) return;
     if(demLast&&Math.hypot((lat-demLast[0])*M,(lon-demLast[1])*M*Math.cos(lat*Math.PI/180))<30) return;
     demBusy=true; demAt=now;
     var done=function(v,src){ demBusy=false; if(typeof v==="number"&&isFinite(v)){ demVal=v; demSrc=src; demLast=[lat,lon]; } updAlt(); };
@@ -453,7 +461,7 @@ button:disabled{opacity:.45;cursor:default}
     rq.then(function(st){
       if(st!=="granted"){ $("aimnote").textContent="Brak zgody na czujniki ruchu."; return; }
       if(!sens){ window.addEventListener("deviceorientationabsolute",onOri,true); window.addEventListener("deviceorientation",onOri,true); sens=true; }
-      if(watchId==null) $("go").click(); hdg=null; $("hud3").textContent=""; $("aimov").hidden=false; updHud(); setTimeout(function(){ if(hdg==null&&!$("aimov").hidden) $("hud2").textContent="Brak odczytu kompasu: sprawdź zgodę na czujniki ruchu albo czy telefon ma magnetometr."; },2500);
+      if(watchId==null&&!frozen) $("go").click(); hdg=null; $("hud3").textContent=""; $("aimov").hidden=false; updHud(); setTimeout(function(){ if(hdg==null&&!$("aimov").hidden) $("hud2").textContent="Brak odczytu kompasu: sprawdź zgodę na czujniki ruchu albo czy telefon ma magnetometr."; },2500);
       if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia){
         navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false}).then(function(s){ stream=s; $("vid").srcObject=s; $("vid").style.display="block"; },function(e){ $("hud3").textContent="Kamera niedostępna ("+((e&&e.name)||"błąd")+"). Zezwól na kamerę dla tej strony w ustawieniach przeglądarki (wymagane https)."; });
       }
