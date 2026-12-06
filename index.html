@@ -73,6 +73,19 @@ button:disabled{opacity:.45;cursor:default}
   <div class="row"><dt>Rozrzut próbek (σ na oś)</dt><dd id="sd">–</dd></div>
   <div class="row"><dt>Promień ufności 95%</dt><dd id="r95">–</dd></div>
 </dl></section>
+<section class="card" id="coords">
+  <div id="ctitle" style="font-weight:600;margin-bottom:.3rem;color:var(--warn)">Współrzędne: czekam na pozycję</div>
+  <dl>
+    <div class="row"><dt>Geograficzne (WGS84)</dt><dd id="cdd">–</dd></div>
+    <div class="row"><dt>Stopnie, minuty, sekundy</dt><dd id="cdms">–</dd></div>
+    <div class="row"><dt>MGRS (wojskowe)</dt><dd id="cmgrs" style="font-family:'Courier New',ui-monospace,monospace;font-weight:700">–</dd></div>
+    <div class="row"><dt>UTM</dt><dd id="cutm">–</dd></div>
+    <div class="row"><dt>Wysokość n.p.m. (teren)</dt><dd id="calt">–</dd></div>
+    <div class="row"><dt>Wysokość GPS (uśredniona)</dt><dd id="cgps">–</dd></div>
+  </dl>
+  <div class="btns" style="margin-top:.6rem"><button class="alt" id="cpm">Kopiuj MGRS</button><button class="alt" id="cpg">Kopiuj współrzędne</button></div>
+  <p class="note" id="caltnote" style="margin:.5rem 0 0"></p>
+</section>
 <section class="card">
   <canvas id="cv" aria-label="Rozkład próbek wokół wyznaczonej pozycji"></canvas>
   <div style="font-size:.8rem;color:var(--mute)">Szare punkty: odrzucone odczyty. Zielone: użyte próbki. Krzyż: najbardziej prawdopodobna pozycja. Okrąg: 95% ufności.</div>
@@ -188,7 +201,7 @@ button:disabled{opacity:.45;cursor:default}
     $("n").textContent=r.n+" / "+S.length;
     $("sd").textContent="±"+r.sig.toFixed(1)+" m";
     $("r95").textContent="±"+r.r95.toFixed(2)+" m";
-    $("loc").textContent=locator(lat,lon); autoDecl(lat,lon);
+    $("loc").textContent=locator(lat,lon); autoDecl(lat,lon); showCoords(lat,lon,r.ok);
     var cl=0.000173611*M, co=0.000694444*M*Math.cos(lat*Math.PI/180);
     $("cell").textContent="komórka locatora ≈ "+Math.round(cl)+" × "+Math.round(co)+" m";
     certain=r.ok;
@@ -238,7 +251,7 @@ button:disabled{opacity:.45;cursor:default}
     if(c.speed!=null&&c.speed>1.5){ banner("err","Poruszasz się","Pomiar wymaga bezruchu. Zatrzymaj się, a próbki będą zbierane dalej.",0); return; }
     if(ac>100){ banner("err","Słaby sygnał","Dokładność odczytu ±"+Math.round(ac)+" m. Wyjdź na otwartą przestrzeń.",0); render(); return; }
     if(!o) o={lat:c.latitude,lon:c.longitude,cos:Math.cos(c.latitude*Math.PI/180)};
-    S.push({t:p.timestamp,x:(c.longitude-o.lon)*M*o.cos,y:(c.latitude-o.lat)*M,acc:Math.max(ac,3)});
+    S.push({t:p.timestamp,x:(c.longitude-o.lon)*M*o.cos,y:(c.latitude-o.lat)*M,acc:Math.max(ac,3),alt:c.altitude});
     if(S.length>MAXS) S.shift();
     render(); tick();
   }
@@ -317,6 +330,93 @@ button:disabled{opacity:.45;cursor:default}
   }
   $("decl").addEventListener("input",function(){ declManual=$("decl").value!==""; });
   $("aimnote").textContent="Celownik działa od razu, ale im dokładniejsza lokalizacja, tym trafniejsza linia, więc najlepiej poczekać na „pęwną”. Deklinację magnetyczną wpisuję sam: liczę ją z modelu WMM2025 dla twojej pozycji, bo kompas telefonu wskazuje północ magnetyczną. Możesz ją nadpisać ręcznie, a po wyczyszczeniu pola wróci wartość automatyczna.";
+
+  function toUTM(lat,lon){
+  if(!(lat>=-80&&lat<=84)) return null;
+  var D2R=Math.PI/180, zone=Math.floor((lon+180)/6)+1;
+  if(zone>60) zone=60; if(zone<1) zone=1;
+  var band="CDEFGHJKLMNPQRSTUVWXX".charAt(Math.floor(lat/8+10));
+  if(zone===31&&band==="V"&&lon>=3) zone=32;
+  var l0=((zone-1)*6-180+3)*D2R, p=lat*D2R, lm=lon*D2R-l0;
+  var a=6378137, f=1/298.257223563, k0=0.9996, e=Math.sqrt(f*(2-f)), n=f/(2-f);
+  var n2=n*n,n3=n2*n,n4=n3*n,n5=n4*n,n6=n5*n;
+  var cl=Math.cos(lm), sl=Math.sin(lm), t=Math.tan(p);
+  var sg=Math.sinh(e*Math.atanh(e*t/Math.sqrt(1+t*t)));
+  var tp=t*Math.sqrt(1+sg*sg)-sg*Math.sqrt(1+t*t);
+  var xp=Math.atan2(tp,cl), ep=Math.asinh(sl/Math.sqrt(tp*tp+cl*cl));
+  var A=a/(1+n)*(1+n2/4+n4/64+n6/256);
+  var al=[0,n/2-2*n2/3+5*n3/16+41*n4/180-127*n5/288+7891*n6/37800,
+    13*n2/48-3*n3/5+557*n4/1440+281*n5/630-1983433*n6/1935360,
+    61*n3/240-103*n4/140+15061*n5/26880+167603*n6/181440,
+    49561*n4/161280-179*n5/168+6601661*n6/7257600,
+    34729*n5/80640-3418889*n6/1995840, 212378941*n6/319334400];
+  var xi=xp, et=ep, j;
+  for(j=1;j<=6;j++){ xi+=al[j]*Math.sin(2*j*xp)*Math.cosh(2*j*ep); et+=al[j]*Math.cos(2*j*xp)*Math.sinh(2*j*ep); }
+  var E=500000+k0*A*et, N=k0*A*xi; if(N<0) N+=10000000;
+  var col=Math.floor(E/100000), row=Math.floor(N/100000)%20;
+  var e100=["ABCDEFGH","JKLMNPQR","STUVWXYZ"][(zone-1)%3].charAt(col-1);
+  var n100=["ABCDEFGHJKLMNPQRSTUV","FGHJKLMNPQRSTUVABCDE"][(zone-1)%2].charAt(row);
+  var q=function(v){ var s=String(Math.floor(v%100000)); while(s.length<5) s="0"+s; return s; };
+  return {zone:zone,band:band,e:E,n:N,mgrs:(zone<10?"0":"")+zone+band+" "+e100+n100+" "+q(E)+" "+q(N)};
+}
+
+  function dms(v,pp,nn){
+    var h=v>=0?pp:nn; v=Math.abs(v);
+    var d=Math.floor(v), m=Math.floor((v-d)*60), sc=((v-d)*60-m)*60;
+    if(sc>=59.95){ sc=0; m++; } if(m>=60){ m=0; d++; }
+    return d+"°"+pad(m)+"′"+sc.toFixed(1)+"″"+h;
+  }
+  var demVal=null, demSrc="", demLast=null, demAt=0, demBusy=false;
+  function fetchDem(lat,lon){
+    var now=Date.now();
+    if(demBusy||now-demAt<20000) return;
+    if(demLast&&Math.hypot((lat-demLast[0])*M,(lon-demLast[1])*M*Math.cos(lat*Math.PI/180))<30) return;
+    demBusy=true; demAt=now;
+    var done=function(v,src){ demBusy=false; if(typeof v==="number"&&isFinite(v)){ demVal=v; demSrc=src; demLast=[lat,lon]; } updAlt(); };
+    fetch("https://api.open-meteo.com/v1/elevation?latitude="+lat.toFixed(6)+"&longitude="+lon.toFixed(6))
+      .then(function(r){ return r.json(); })
+      .then(function(j){ if(!j.elevation) throw 0; done(j.elevation[0],"Copernicus DEM 90 m"); })
+      .catch(function(){
+        fetch("https://api.open-elevation.com/api/v1/lookup?locations="+lat.toFixed(6)+","+lon.toFixed(6))
+          .then(function(r){ return r.json(); })
+          .then(function(j){ done(j.results&&j.results[0]&&j.results[0].elevation,"SRTM (open-elevation)"); })
+          .catch(function(){ done(null); });
+      });
+  }
+  function gpsAlt(){
+    var a=S.filter(function(q){ return q.alt!=null&&isFinite(q.alt); }).map(function(q){ return q.alt; });
+    if(a.length<5) return null;
+    var m=med(a);
+    return {m:m, sd:1.4826*med(a.map(function(v){ return Math.abs(v-m); })), n:a.length};
+  }
+  function updAlt(){
+    var g=gpsAlt(), note="";
+    $("calt").textContent=demVal==null?"brak danych (wymaga internetu)":Math.round(demVal)+" m n.p.m.";
+    $("cgps").textContent=g?Math.round(g.m)+" m (±"+g.sd.toFixed(1)+" m, próbek "+g.n+")":"brak z telefonu";
+    if(g&&demVal!=null){
+      var d=g.m-demVal;
+      note=Math.abs(d)>20?"Telefon podaje wysokość nad elipsoidą WGS84, więc różni się od poziomu morza o wysokość geoidy (tu ok. "+Math.round(d)+" m). Wysokość n.p.m. czytaj z linii „teren”.":"Wysokość z GPS jest zbliżona do terenu, więc telefon podaje ją względem poziomu morza.";
+    }
+    if(demVal!=null) note+=" Teren: "+demSrc+" (wysokość gruntu, nie urządzenia).";
+    $("caltnote").textContent=note.trim();
+  }
+  function showCoords(lat,lon,ok){
+    $("ctitle").textContent=ok?"Współrzędne: pozycja pewna":"Współrzędne: pozycja jeszcze przybliżona";
+    $("ctitle").style.color=ok?"var(--accent)":"var(--warn)";
+    $("cdd").textContent=Math.abs(lat).toFixed(7)+"° "+(lat>=0?"N":"S")+", "+Math.abs(lon).toFixed(7)+"° "+(lon>=0?"E":"W");
+    $("cdms").textContent=dms(lat,"N","S")+" "+dms(lon,"E","W");
+    var u=toUTM(lat,lon);
+    $("cmgrs").textContent=u?u.mgrs:"poza zakresem UTM/MGRS";
+    $("cutm").textContent=u?u.zone+u.band+" "+Math.round(u.e)+" E "+Math.round(u.n)+" N":"–";
+    fetchDem(lat,lon); updAlt();
+  }
+  function cp(id,btn){
+    var t=$(id).textContent, b=$(btn), lab=b.textContent;
+    if(!t||t.charAt(0)==="–") return;
+    try{ navigator.clipboard.writeText(t).then(function(){ b.textContent="Skopiowano"; setTimeout(function(){ b.textContent=lab; },1500); },function(){}); }catch(e){}
+  }
+  $("cpm").addEventListener("click",function(){ cp("cmgrs","cpm"); });
+  $("cpg").addEventListener("click",function(){ cp("cdd","cpg"); });
 
   /* ---- tryb celownika ---- */
   var hdg=null, sens=false, stream=null, lines=[], sampling=false, RK=[0.5,1,2,5,10,20,50], rki=3;
